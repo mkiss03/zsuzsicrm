@@ -117,6 +117,8 @@ function ClientCombobox({ selected, onSelect }: {
 
 // ─── State types ──────────────────────────────────────────────────────────────
 
+type DiscountMode = "percentage" | "fixed";
+
 interface SimpleState {
   accommodation_label: string;
   accommodation_price: number;
@@ -124,11 +126,15 @@ interface SimpleState {
   transfers_label: string;
   transfers_amount: number;
   transfers_qty: number;
+  discount_mode: DiscountMode;
   discount_percentage: number;
+  discount_qty: number;
+  discount_unit_price: number;
   surcharge_enabled: boolean;
   surcharge_label: string;
   surcharge_price: number;
-  advance: number;
+  advance_qty: number;
+  advance_unit_price: number;
 }
 
 const DEFAULT_SIMPLE: SimpleState = {
@@ -138,11 +144,15 @@ const DEFAULT_SIMPLE: SimpleState = {
   transfers_label: "Transfers + Sonstige Kosten / Transzferek + Egyéb költségek",
   transfers_amount: 0,
   transfers_qty: 1,
+  discount_mode: "fixed",
   discount_percentage: 0,
+  discount_qty: 1,
+  discount_unit_price: 0,
   surcharge_enabled: false,
   surcharge_label: "Személyenkénti felár / Zuschlag pro Person",
   surcharge_price: 0,
-  advance: 0,
+  advance_qty: 1,
+  advance_unit_price: 0,
 };
 
 const TODAY    = format(new Date(), "yyyy-MM-dd");
@@ -204,14 +214,17 @@ export default function NewInvoicePage() {
 
   const accommodationTotal = Math.round(simple.accommodation_price * simple.accommodation_qty * 100) / 100;
   const transfersTotal     = Math.round(simple.transfers_amount * simple.transfers_qty * 100) / 100;
-  const discountAmount     = Math.round(accommodationTotal * simple.discount_percentage / 100 * 100) / 100;
+  const discountAmount     = simple.discount_mode === "percentage"
+    ? Math.round(accommodationTotal * simple.discount_percentage / 100 * 100) / 100
+    : Math.round(simple.discount_qty * simple.discount_unit_price * 100) / 100;
   const surchargeTotal     = simple.surcharge_enabled
     ? Math.round(simple.surcharge_price * simple.accommodation_qty * 100) / 100
     : 0;
+  const advanceTotal = Math.round(simple.advance_qty * simple.advance_unit_price * 100) / 100;
   const subtotal  = accommodationTotal + transfersTotal - discountAmount + surchargeTotal;
   const taxAmount = Math.round(subtotal * taxRate / 100 * 100) / 100;
   const total     = subtotal + taxAmount;
-  const remaining = Math.max(total - simple.advance, 0);
+  const remaining = Math.max(total - advanceTotal, 0);
 
   // ─── Init ──────────────────────────────────────────────────────────────────
 
@@ -248,8 +261,10 @@ export default function NewInvoicePage() {
     patchSimple({
       accommodation_price: perPerson,
       accommodation_qty: qty,
+      discount_mode: "percentage",
       discount_percentage: b.discount_percentage ?? 0,
-      advance: b.deposit_amount ?? 0,
+      advance_qty: 1,
+      advance_unit_price: b.deposit_amount ?? 0,
     });
   }, [selectedBooking]);
 
@@ -275,9 +290,11 @@ export default function NewInvoicePage() {
     }
     if (discountAmount > 0) {
       r.push({
-        description: `Rabatt / Kedvezmény (${simple.discount_percentage}%)`,
-        quantity: 1,
-        unit_price: -discountAmount,
+        description: simple.discount_mode === "percentage"
+          ? `Rabatt / Kedvezmény (${simple.discount_percentage}%)`
+          : `Rabatt / Kedvezmény (${simple.discount_qty} × ${fmtEur(simple.discount_unit_price)})`,
+        quantity: simple.discount_mode === "percentage" ? 1 : simple.discount_qty,
+        unit_price: simple.discount_mode === "percentage" ? -discountAmount : -simple.discount_unit_price,
         total: -discountAmount,
         is_advance: false,
       });
@@ -291,12 +308,12 @@ export default function NewInvoicePage() {
         is_advance: false,
       });
     }
-    if (simple.advance > 0) {
+    if (advanceTotal > 0) {
       r.push({
         description: "Anzahlung / Előleg",
-        quantity: 1,
-        unit_price: simple.advance,
-        total: simple.advance,
+        quantity: simple.advance_qty,
+        unit_price: simple.advance_unit_price,
+        total: advanceTotal,
         is_advance: true,
       });
     }
@@ -510,21 +527,45 @@ export default function NewInvoicePage() {
             <div className={cn("grid gap-2 items-center rounded-md px-1 py-2 bg-red-50 border border-red-100", COL)}>
               <div>
                 <p className="text-sm font-medium text-zinc-800">Rabatt / Kedvezmény</p>
-                <p className="text-xs text-red-500 mt-0.5">Levonva az ár × DB alapján</p>
+                <div className="mt-1 inline-flex rounded-md border border-red-200 bg-white p-0.5 text-xs">
+                  <button type="button"
+                    onClick={() => patchSimple({ discount_mode: "fixed" })}
+                    className={cn("px-2 py-0.5 rounded", simple.discount_mode === "fixed" ? "bg-red-500 text-white" : "text-zinc-500")}>
+                    Összeg
+                  </button>
+                  <button type="button"
+                    onClick={() => patchSimple({ discount_mode: "percentage" })}
+                    className={cn("px-2 py-0.5 rounded", simple.discount_mode === "percentage" ? "bg-red-500 text-white" : "text-zinc-500")}>
+                    %
+                  </button>
+                </div>
               </div>
-              {/* DB column: show % input here */}
-              <div className="relative">
-                <Input
-                  type="number" min={0} max={100} step={0.1}
-                  value={simple.discount_percentage}
-                  onChange={(e) => patchSimple({ discount_percentage: Number(e.target.value) })}
-                  className="h-9 text-sm text-right pr-6"
-                />
-                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-zinc-400">%</span>
-              </div>
-              <p className="text-xs text-zinc-400 text-right pr-1 self-center">
-                ({simple.discount_percentage}% × {fmtEur(accommodationTotal)})
-              </p>
+              {simple.discount_mode === "fixed" ? (
+                <>
+                  <Input
+                    type="number" min={1} step={1}
+                    value={simple.discount_qty}
+                    onChange={(e) => patchSimple({ discount_qty: Math.max(1, Number(e.target.value)) })}
+                    className="h-9 text-sm text-center px-2"
+                  />
+                  <EurInput value={simple.discount_unit_price} onChange={(v) => patchSimple({ discount_unit_price: v })} />
+                </>
+              ) : (
+                <>
+                  <div className="relative">
+                    <Input
+                      type="number" min={0} max={100} step={0.1}
+                      value={simple.discount_percentage}
+                      onChange={(e) => patchSimple({ discount_percentage: Number(e.target.value) })}
+                      className="h-9 text-sm text-right pr-6"
+                    />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-zinc-400">%</span>
+                  </div>
+                  <p className="text-xs text-zinc-400 text-right pr-1 self-center">
+                    ({simple.discount_percentage}% × {fmtEur(accommodationTotal)})
+                  </p>
+                </>
+              )}
               <p className={cn("text-sm font-semibold text-right pr-1", discountAmount > 0 ? "text-red-600" : "text-zinc-400")}>
                 {discountAmount > 0 ? `- ${fmtEur(discountAmount)}` : "—"}
               </p>
@@ -595,13 +636,18 @@ export default function NewInvoicePage() {
                   <p className="text-sm font-medium text-zinc-800">Anzahlung / Előleg</p>
                   <p className="text-xs text-amber-600 mt-0.5">Nem számít bele a végösszegbe</p>
                 </div>
-                <p className="text-sm text-center text-zinc-400">1</p>
-                <EurInput value={simple.advance} onChange={(v) => patchSimple({ advance: v })} />
-                <p className={cn("text-sm font-semibold text-right pr-1", simple.advance > 0 ? "text-amber-700" : "text-zinc-400")}>
-                  {simple.advance > 0 ? fmtEur(simple.advance) : "—"}
+                <Input
+                  type="number" min={1} step={1}
+                  value={simple.advance_qty}
+                  onChange={(e) => patchSimple({ advance_qty: Math.max(1, Number(e.target.value)) })}
+                  className="h-9 text-sm text-center px-2"
+                />
+                <EurInput value={simple.advance_unit_price} onChange={(v) => patchSimple({ advance_unit_price: v })} />
+                <p className={cn("text-sm font-semibold text-right pr-1", advanceTotal > 0 ? "text-amber-700" : "text-zinc-400")}>
+                  {advanceTotal > 0 ? fmtEur(advanceTotal) : "—"}
                 </p>
                 <p className="text-sm text-right text-zinc-400 pr-1">
-                  {simple.advance > 0 ? fmtHuf(simple.advance, eurHufRate) : "—"}
+                  {advanceTotal > 0 ? fmtHuf(advanceTotal, eurHufRate) : "—"}
                 </p>
               </div>
               {/* Remaining — always visible once total is non-zero */}
@@ -653,12 +699,12 @@ export default function NewInvoicePage() {
                 <span className="text-blue-700 text-right">{fmtEur(total)}</span>
                 <span className="text-blue-500 text-right text-sm">{fmtHuf(total, eurHufRate)}</span>
               </div>
-              {simple.advance > 0 && (
+              {advanceTotal > 0 && (
                 <>
                   <div className="grid grid-cols-3 text-sm border-t border-amber-200 pt-2 text-amber-700">
                     <span>Előleg</span>
-                    <span className="text-right">- {fmtEur(simple.advance)}</span>
-                    <span className="text-right text-xs">{fmtHuf(-simple.advance, eurHufRate)}</span>
+                    <span className="text-right">- {fmtEur(advanceTotal)}</span>
+                    <span className="text-right text-xs">{fmtHuf(-advanceTotal, eurHufRate)}</span>
                   </div>
                   <div className="grid grid-cols-3 text-sm font-semibold text-green-700">
                     <span>Még fizetendő</span>

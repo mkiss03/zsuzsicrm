@@ -85,6 +85,16 @@ export default function EditInvoiceForm({ invoice, settings: initialSettings }: 
     };
   });
 
+  // DB (quantity) multiplier for discount/advance — e.g. 2× 50€ discount
+  const [qtys, setQtys] = useState<Record<"discount" | "advance", number>>(() => {
+    const disc = findItem(FIXED_ITEMS[2].label);
+    const adv  = findItem(FIXED_ITEMS[3].label);
+    return {
+      discount: disc?.quantity ?? 1,
+      advance: adv?.quantity ?? 1,
+    };
+  });
+
   const [previewUrl, setPreviewUrl]         = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [agencySettings, setAgencySettings] = useState<Record<string, string>>(initialSettings);
@@ -101,10 +111,10 @@ export default function EditInvoiceForm({ invoice, settings: initialSettings }: 
 
   const accommodationEur = prices.accommodation;
   const transfersEur     = prices.transfers;
-  const discountEur      = -(Math.abs(prices.discount));
-  const advanceEur       = prices.advance;
+  const discountTotal    = -(Math.abs(prices.discount) * qtys.discount);
+  const advanceTotal     = prices.advance * qtys.advance;
 
-  const subtotal  = accommodationEur + transfersEur + discountEur;
+  const subtotal  = accommodationEur + transfersEur + discountTotal;
   const taxAmount = subtotal * taxRate / 100;
   const total     = subtotal + taxAmount;
 
@@ -126,19 +136,19 @@ export default function EditInvoiceForm({ invoice, settings: initialSettings }: 
     });
     if (prices.discount !== 0) {
       result.push({
-        description: FIXED_ITEMS[2].label,
-        quantity: 1,
-        unit_price: discountEur,
-        total: discountEur,
+        description: `${FIXED_ITEMS[2].label}${qtys.discount > 1 ? ` (${qtys.discount}×)` : ""}`,
+        quantity: qtys.discount,
+        unit_price: -Math.abs(prices.discount),
+        total: discountTotal,
         is_advance: false,
       });
     }
     if (prices.advance !== 0) {
       result.push({
-        description: FIXED_ITEMS[3].label,
-        quantity: 1,
-        unit_price: advanceEur,
-        total: advanceEur,
+        description: `${FIXED_ITEMS[3].label}${qtys.advance > 1 ? ` (${qtys.advance}×)` : ""}`,
+        quantity: qtys.advance,
+        unit_price: prices.advance,
+        total: advanceTotal,
         is_advance: true,
       });
     }
@@ -177,7 +187,7 @@ export default function EditInvoiceForm({ invoice, settings: initialSettings }: 
     } finally {
       setPreviewLoading(false);
     }
-  }, [issueDate, dueDate, serviceDate, taxRate, notes, agencySettings, prices, eurHufRate, subtotal, taxAmount, total]);
+  }, [issueDate, dueDate, serviceDate, taxRate, notes, agencySettings, prices, qtys, eurHufRate, subtotal, taxAmount, total]);
 
   useEffect(() => {
     previewDebRef.current = setTimeout(() => { void refreshPreview(); }, 700);
@@ -285,8 +295,9 @@ export default function EditInvoiceForm({ invoice, settings: initialSettings }: 
             <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-400 border-b border-zinc-100 pb-1">
               Positionen / Tételek
             </h3>
-            <div className="grid grid-cols-[1fr_130px_130px_110px] gap-2 text-[10px] font-semibold uppercase tracking-wide text-zinc-400 px-1">
+            <div className="grid grid-cols-[1fr_50px_130px_130px_110px] gap-2 text-[10px] font-semibold uppercase tracking-wide text-zinc-400 px-1">
               <span>Beschreibung / Leírás</span>
+              <span className="text-center">DB</span>
               <span className="text-right">Ár (EUR)</span>
               <span className="text-right">Ár (HUF)</span>
               <span className="text-right">Összeg (EUR)</span>
@@ -296,9 +307,11 @@ export default function EditInvoiceForm({ invoice, settings: initialSettings }: 
                 const rawVal = prices[item.key];
                 const isDiscount = item.key === "discount";
                 const isAdvance  = item.key === "advance";
+                const qty = isDiscount ? qtys.discount : isAdvance ? qtys.advance : 1;
+                const rowTotal = isDiscount ? discountTotal : isAdvance ? advanceTotal : rawVal;
                 return (
                   <div key={item.key} className={cn(
-                    "grid grid-cols-[1fr_130px_130px_110px] gap-2 items-center rounded-md px-1 py-1",
+                    "grid grid-cols-[1fr_50px_130px_130px_110px] gap-2 items-center rounded-md px-1 py-1",
                     isAdvance  && "bg-amber-50 border border-amber-100",
                     isDiscount && "bg-red-50 border border-red-100",
                   )}>
@@ -307,6 +320,19 @@ export default function EditInvoiceForm({ invoice, settings: initialSettings }: 
                       {isAdvance  && <p className="text-xs text-amber-600 mt-0.5">Nem számít bele a végösszegbe</p>}
                       {isDiscount && <p className="text-xs text-red-500 mt-0.5">Kedvezmény (levonva)</p>}
                     </div>
+                    {isDiscount || isAdvance ? (
+                      <Input
+                        type="number" min={1} step={1}
+                        value={qty}
+                        onChange={(e) => setQtys((q) => ({
+                          ...q,
+                          [item.key]: Math.max(1, Number(e.target.value)),
+                        }))}
+                        className="h-8 text-sm text-center px-1"
+                      />
+                    ) : (
+                      <p className="text-sm text-center text-zinc-300">—</p>
+                    )}
                     <div className="relative">
                       <Input
                         type="number"
@@ -319,10 +345,10 @@ export default function EditInvoiceForm({ invoice, settings: initialSettings }: 
                       <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-zinc-400">EUR</span>
                     </div>
                     <p className="text-sm text-right text-zinc-600 pr-1">
-                      {fmtHuf(Math.abs(rawVal) * (isDiscount ? -1 : 1), eurHufRate)}
+                      {fmtHuf(rowTotal, eurHufRate)}
                     </p>
                     <p className={cn("text-sm font-medium text-right pr-1", isDiscount && "text-red-600", isAdvance && "text-amber-700")}>
-                      {fmtEur(isDiscount ? -(Math.abs(rawVal)) : rawVal)}
+                      {fmtEur(rowTotal)}
                     </p>
                   </div>
                 );
@@ -365,11 +391,11 @@ export default function EditInvoiceForm({ invoice, settings: initialSettings }: 
                 <span className="text-blue-700 text-right">{fmtEur(total)}</span>
                 <span className="text-blue-500 text-right text-sm">{fmtHuf(total, eurHufRate)}</span>
               </div>
-              {prices.advance !== 0 && (
+              {advanceTotal !== 0 && (
                 <div className="grid grid-cols-3 text-sm border-t border-amber-200 pt-2 text-amber-700">
                   <span>Előleg</span>
-                  <span className="text-right">{fmtEur(-prices.advance)}</span>
-                  <span className="text-right text-xs">{fmtHuf(-prices.advance, eurHufRate)}</span>
+                  <span className="text-right">{fmtEur(-advanceTotal)}</span>
+                  <span className="text-right text-xs">{fmtHuf(-advanceTotal, eurHufRate)}</span>
                 </div>
               )}
             </div>
