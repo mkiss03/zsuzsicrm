@@ -257,6 +257,35 @@ Expected response: `{"success":true,"date":"...","created":0,"summary":{...}}`
 - Creates notifications in the database (deduplication prevents duplicates)
 - Notifications appear in the bell icon in real-time via Supabase Realtime
 
+### Keep-alive cron (prevents Supabase auto-pause)
+
+Supabase's free tier automatically pauses a project after **7 days without activity**. A second cron, `/api/cron/keep-alive`, runs daily at **06:00 UTC** and pings the database so this never happens — even during weeks when nobody logs into the CRM:
+
+```json
+{
+  "path": "/api/cron/keep-alive",
+  "schedule": "0 6 * * *"
+}
+```
+
+It calls a trivial `ping()` database function (falling back to a lightweight `SELECT` on the `settings` table if that function isn't present), which counts as activity for Supabase's inactivity check.
+
+**Required setup (one-time):**
+1. Run migration `supabase/migrations/20260617000001_ping_function.sql` in the Supabase SQL editor — this creates the `ping()` function the cron calls.
+2. Make sure `CRON_SECRET` is set in Vercel (see [Environment variables](#environment-variables)) and the app has been redeployed after this change.
+
+**To verify it's working:**
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_CRON_SECRET" \
+  https://crm.utazofotos.com/api/cron/keep-alive
+```
+Expected response: `{"ok":true,"authorized":true,"ts":"..."}`
+
+You can also check **Supabase Dashboard → Settings → Crons** in Vercel to confirm the job is registered and look at its run history to see the daily pings.
+
+> If you already received a Supabase "project scheduled to be paused" email, this cron prevents *future* pauses once it's deployed and running — it doesn't un-pause a project that's already paused (use "Restore project" in the Supabase dashboard for that, available within 90 days of pausing).
+
 ---
 
 ## Website booking form integration
@@ -345,6 +374,7 @@ Monitor the deployment in Vercel's dashboard. The deployment typically takes 1�
 | Notifications don't appear in real-time | Realtime not enabled for `notifications` table | Enable in Supabase Dashboard → Database → Replication |
 | Logo upload fails | `company` storage bucket missing | Run migration `000003` or create bucket manually |
 | Cron job shows 401 | `CRON_SECRET` not set in Vercel env vars | Add `CRON_SECRET` in Vercel → Settings → Environment Variables |
+| Supabase still sends inactivity/pause emails | `ping()` migration not run, or keep-alive cron not deployed | Run `20260617000001_ping_function.sql` in Supabase SQL editor and confirm `/api/cron/keep-alive` is deployed (see [Keep-alive cron](#keep-alive-cron-prevents-supabase-auto-pause)) |
 | "Túl sok kérés" on booking form | Rate limit hit (5 req/IP/hour) | Wait 1 hour; adjust limit in `src/app/api/booking-form/route.ts` |
 
 ---
