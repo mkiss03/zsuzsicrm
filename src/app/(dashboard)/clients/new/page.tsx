@@ -14,7 +14,7 @@ import type { ClientFormValues } from "@/lib/validators/client";
 
 export default function NewClientPage() {
   const router = useRouter();
-  const { createClient, loading } = useClients();
+  const { createClient, getLastError, loading } = useClients();
   const [submitLoading, setSubmitLoading] = useState(false);
 
   async function handleSubmit(values: ClientFormValues) {
@@ -26,7 +26,7 @@ export default function NewClientPage() {
       toast.success("Ügyfél sikeresen létrehozva!");
       router.push(`/clients/${created.id}`);
     } else {
-      toast.error("Hiba az ügyfél létrehozása során. Kérjük, próbáld újra.");
+      toast.error(getLastError() ?? "Hiba az ügyfél létrehozása során. Kérjük, próbáld újra.");
     }
   }
 

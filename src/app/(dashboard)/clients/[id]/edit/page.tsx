@@ -17,7 +17,7 @@ import type { Client } from "@/types";
 export default function EditClientPage() {
   const router = useRouter();
   const { id } = useParams<{ id: string }>();
-  const { getClientById, updateClient, loading } = useClients();
+  const { getClientById, updateClient, getLastError, loading } = useClients();
 
   const [client, setClient] = useState<Client | null>(null);
   const [fetchLoading, setFetchLoading] = useState(true);
@@ -39,7 +39,7 @@ export default function EditClientPage() {
       toast.success("Ügyfél adatai sikeresen frissítve!");
       router.push(`/clients/${id}`);
     } else {
-      toast.error("Hiba a mentés során. Kérjük, próbáld újra.");
+      toast.error(getLastError() ?? "Hiba a mentés során. Kérjük, próbáld újra.");
     }
   }
 

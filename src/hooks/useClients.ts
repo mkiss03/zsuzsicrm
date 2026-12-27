@@ -1,9 +1,28 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import type { PostgrestError } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import type { Client, ClientSource } from "@/types";
 import type { ClientFormValues } from "@/lib/validators/client";
+
+// Translates common Postgres constraint violations on the clients table into
+// messages an admin can act on, instead of the raw Postgres error text.
+function friendlyClientError(sbError: PostgrestError): string {
+  if (sbError.code === "23505") {
+    if (sbError.message.includes("email")) {
+      return "Már létezik ügyfél ezzel az email címmel.";
+    }
+    return "Ez az adat már foglalt, egyedinek kell lennie.";
+  }
+  if (sbError.code === "23514") {
+    return "Érvénytelen érték valamelyik mezőben (pl. kedvezmény szint vagy forrás).";
+  }
+  if (sbError.code === "42501") {
+    return "Nincs jogosultságod ehhez a művelethez. Jelentkezz be újra.";
+  }
+  return sbError.message;
+}
 
 // ─── Parameter types ──────────────────────────────────────────────────────────
 
@@ -36,15 +55,21 @@ export function useClients() {
   const supabase = createClient();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Mirrors `error`, but updated synchronously so callers can read the
+  // message right after `await`ing a call, instead of waiting a render
+  // cycle for the `error` state to catch up.
+  const errorRef = useRef<string | null>(null);
 
   // Generic wrapper that handles loading + error state
   async function run<T>(fn: () => Promise<T>): Promise<T | null> {
     setLoading(true);
     setError(null);
+    errorRef.current = null;
     try {
       return await fn();
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Ismeretlen hiba";
+      errorRef.current = msg;
       setError(msg);
       return null;
     } finally {
@@ -166,7 +191,7 @@ export function useClients() {
           .insert(payload)
           .select()
           .single();
-        if (sbError) throw new Error(sbError.message);
+        if (sbError) throw new Error(friendlyClientError(sbError));
         return data as Client;
       });
     },
@@ -196,7 +221,7 @@ export function useClients() {
           .eq("id", id)
           .select()
           .single();
-        if (sbError) throw new Error(sbError.message);
+        if (sbError) throw new Error(friendlyClientError(sbError));
         return data as Client;
       });
     },
@@ -261,6 +286,7 @@ export function useClients() {
   return {
     loading,
     error,
+    getLastError: () => errorRef.current,
     getClients,
     searchClients,
     getClientById,
