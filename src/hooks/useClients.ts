@@ -8,11 +8,11 @@ import type { ClientFormValues } from "@/lib/validators/client";
 
 // Translates common Postgres constraint violations on the clients table into
 // messages an admin can act on, instead of the raw Postgres error text.
+// Note: clients.email is intentionally NOT unique (clients may legitimately
+// share an address, e.g. spouses/family) — a 23505 here means some other
+// unique column (e.g. client_code) collided, which should be very rare.
 function friendlyClientError(sbError: PostgrestError): string {
   if (sbError.code === "23505") {
-    if (sbError.message.includes("email")) {
-      return "Már létezik ügyfél ezzel az email címmel.";
-    }
     return "Ez az adat már foglalt, egyedinek kell lennie.";
   }
   if (sbError.code === "23514") {

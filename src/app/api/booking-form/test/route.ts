@@ -108,12 +108,17 @@ export async function POST(request: Request): Promise<Response> {
   } else if (simulate === "new_client") {
     clientStatus = "would_create";
   } else {
-    const { data: existingClient } = await supabase
+    // Emails aren't unique across clients (e.g. couples/family sharing one
+    // inbox), so match on the oldest active client with this email instead
+    // of .maybeSingle(), which would throw if more than one row matched.
+    const { data: existingClients } = await supabase
       .from("clients")
       .select("id, first_name, last_name")
       .ilike("email", email)
       .is("deleted_at", null)
-      .maybeSingle();
+      .order("created_at", { ascending: true })
+      .limit(1);
+    const existingClient = existingClients?.[0] ?? null;
 
     if (existingClient) {
       clientStatus    = "existing";
